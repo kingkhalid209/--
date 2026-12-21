@@ -689,16 +689,6 @@
         }
 
         function wakeUpCheck() {
-            // التحقق فوراً عند فتح الشاشة إذا فات وقت الأذان أثناء قفل الجوال (خلال 5 دقائق)
-            if (nextPrayerObj && timingsData) {
-                const now = new Date();
-                const diffMs = now - nextPrayerObj.date;
-                if (diffMs > 0 && diffMs < 5 * 60 * 1000) {
-                    if (triggerAdhanOnce(nextPrayerObj.key, nextPrayerObj.date)) {
-                        setTimeout(fetchPrayerTimes, 2500);
-                    }
-                }
-            }
             tickSecond();
             if (lastFetchDay && lastFetchDay !== new Date().toDateString()) fetchPrayerTimes();
             updateAudioStatus();
@@ -756,7 +746,7 @@
                             ? nextPrayerObj.date
                             : parsePrayerDate(timingsData[key]);
                         const lateBy = Date.now() - d.getTime();
-                        if (lateBy > 10 * 60 * 1000) {
+                        if (lateBy > 60 * 1000) {
                             const id = `${key}-${d.toDateString()}`;
                             if (lastTriggeredAdhanKey !== id) {
                                 lastTriggeredAdhanKey = id;
@@ -1200,9 +1190,17 @@ self.addEventListener('notificationclick', (e) => {
             const diffMs = nextPrayerObj.date - now;
 
             if (diffMs <= 0) {
-                if (diffMs > -600000) {
+                if (diffMs > -60000) {
                     if (triggerAdhanOnce(nextPrayerObj.key, nextPrayerObj.date)) {
                         setTimeout(fetchPrayerTimes, 2500);
+                    }
+                } else if (diffMs > -600000) {
+                    const key = nextPrayerObj.key;
+                    const id = `${key}-${nextPrayerObj.date.toDateString()}`;
+                    if (lastTriggeredAdhanKey !== id) {
+                        lastTriggeredAdhanKey = id;
+                        try { localStorage.setItem('last_adhan_trigger_v17', id); } catch (e) {}
+                        showToast(`دخل وقت أذان ${PRAYER_NAMES_AR[key]} قبل قليل`);
                     }
                 }
                 calculateNextPrayer();
