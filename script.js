@@ -1,5 +1,5 @@
 
-const CACHE = 'prayer-shell-v6';
+const CACHE = 'prayer-shell-v7';
 
 self.addEventListener('install', (e) => {
     self.skipWaiting();
@@ -26,25 +26,70 @@ self.addEventListener('fetch', (e) => {
     );
 });
 
+// عرض الإشعار بـ 3 مستويات تراجع (Chrome/Android -> Safari/iOS -> الحد الأدنى)
+async function showPrayerNotification(title, opts = {}) {
+    const body = opts.body || 'حان موعد الصلاة — اضغط «🔊 شغّل الأذان»';
+    const tag = opts.tag || 'prayer-notification';
+    const prayerKey = (opts.data && opts.data.prayerKey) ? opts.data.prayerKey : (opts.prayerKey || '');
+    const withActions = opts.withActions !== false;
+
+    const levels = [];
+    if (withActions) {
+        levels.push({
+            body, dir: 'rtl', lang: 'ar', tag, renotify: true,
+            requireInteraction: true,
+            vibrate: opts.silent ? [80] : [300, 150, 300],
+            silent: !!opts.silent,
+            icon: opts.icon || undefined,
+            badge: opts.badge || undefined,
+            data: { prayerKey },
+            actions: [
+                { action: 'play-adhan', title: '🔊 شغّل الأذان' },
+                { action: 'stop-adhan', title: '⏹ إغلاق' }
+            ]
+        });
+    }
+    // مستوى Safari / iOS
+    levels.push({
+        body, dir: 'rtl', lang: 'ar', tag,
+        silent: !!opts.silent,
+        icon: opts.icon || undefined,
+        data: { prayerKey }
+    });
+    // الحد الأدنى لأي متصفح
+    levels.push({ body, tag, data: { prayerKey } });
+
+    for (const cfg of levels) {
+        try {
+            if (!cfg.icon) delete cfg.icon;
+            if (!cfg.badge) delete cfg.badge;
+            await self.registration.showNotification(title || 'أوقات الصلاة', cfg);
+            return true;
+        } catch (err) {}
+    }
+    return false;
+}
+
 self.addEventListener('push', (e) => {
     let data = {};
-    try { data = e.data ? e.data.json() : {}; } catch (err) {}
-    const opts = {
+    if (e.data) {
+        try { data = e.data.json(); }
+        catch { data = { body: e.data.text() }; }
+    }
+    e.waitUntil(showPrayerNotification(data.title || 'أوقات الصلاة', {
         body: data.body || 'حان موعد الصلاة — اضغط «🔊 شغّل الأذان»',
-        dir: 'rtl',
-        lang: 'ar',
-        vibrate: [300, 150, 300],
-        requireInteraction: true,
-        tag: 'prayer-notification',
-        renotify: true,
-        data: { prayerKey: data.prayerKey || '' },
-        actions: [
-            { action: 'play-adhan', title: '🔊 شغّل الأذان' },
-            { action: 'stop-adhan', title: '⏹ إغلاق' }
-        ]
-    };
-    if (data.icon) opts.icon = data.icon;
-    e.waitUntil(self.registration.showNotification(data.title || 'أوقات الصلاة', opts));
+        tag: data.tag || 'prayer-notification',
+        icon: data.icon,
+        badge: data.badge,
+        prayerKey: data.prayerKey || '',
+        silent: !!data.silent,
+        withActions: data.withActions !== false
+    }));
+});
+
+self.addEventListener('message', (e) => {
+    if (!e.data || e.data.type !== 'notify') return;
+    e.waitUntil(showPrayerNotification(e.data.title || 'أوقات الصلاة', e.data.options || {}));
 });
 
 self.addEventListener('notificationclick', (e) => {
