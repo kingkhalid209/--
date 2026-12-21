@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -604,6 +605,13 @@
         document.addEventListener('touchstart', tryUnlockAudio, { passive: true });
         document.addEventListener('keydown', tryUnlockAudio);
 
+        function resolvePlayPrayerKey(requestedKey) {
+            if (requestedKey && PRAYER_NAMES_AR[requestedKey]) return requestedKey;
+            if (prevPrayerObj && PRAYER_NAMES_AR[prevPrayerObj.key]) return prevPrayerObj.key;
+            if (nextPrayerObj && PRAYER_NAMES_AR[nextPrayerObj.key]) return nextPrayerObj.key;
+            return 'Fajr';
+        }
+
         window.addEventListener('DOMContentLoaded', () => {
             if (window.lucide) lucide.createIcons();
             loadSettings();
@@ -626,10 +634,19 @@
                     if (e.data.type === 'STOP_ADHAN') stopAdhan();
                     if (e.data.type === 'PLAY_ADHAN') {
                         tryUnlockAudio();
-                        const key = nextPrayerObj ? nextPrayerObj.key : 'Fajr';
+                        const key = resolvePlayPrayerKey(e.data.prayerKey);
                         playAdhanAudio(key, 'أذان ' + (PRAYER_NAMES_AR[key] || ''));
                     }
                 });
+            }
+
+            const params = new URLSearchParams(location.search);
+            if (params.get('play') === '1') {
+                const key = resolvePlayPrayerKey(params.get('prayer'));
+                setTimeout(() => {
+                    tryUnlockAudio();
+                    playAdhanAudio(key, 'أذان ' + (PRAYER_NAMES_AR[key] || ''));
+                }, 400);
             }
 
             if (location.search.indexOf('setup') !== -1 || location.hash.indexOf('setup') !== -1) {
@@ -670,6 +687,16 @@
         }
 
         function wakeUpCheck() {
+            // التحقق فوراً عند فتح الشاشة إذا فات وقت الأذان أثناء قفل الجوال (خلال 5 دقائق)
+            if (nextPrayerObj && timingsData) {
+                const now = new Date();
+                const diffMs = now - nextPrayerObj.date;
+                if (diffMs > 0 && diffMs < 5 * 60 * 1000) {
+                    if (triggerAdhanOnce(nextPrayerObj.key, nextPrayerObj.date)) {
+                        setTimeout(fetchPrayerTimes, 2500);
+                    }
+                }
+            }
             tickSecond();
             if (lastFetchDay && lastFetchDay !== new Date().toDateString()) fetchPrayerTimes();
             updateAudioStatus();
@@ -726,7 +753,7 @@
                             if (lastTriggeredAdhanKey !== id) {
                                 lastTriggeredAdhanKey = id;
                                 try { localStorage.setItem('last_adhan_trigger_v17', id); } catch (e2) {}
-                                sendSystemNotification(`فاتك أذان ${PRAYER_NAMES_AR[key]}`, 'الجوال كان مجمّد — اضغط «🔊 شغّل الأذان»', true, true);
+                                sendSystemNotification(`فاتك أذان ${PRAYER_NAMES_AR[key]}`, 'الجوال كان مجمّد — اضغط «🔊 شغّل الأذان»', true, true, key);
                                 showToast(`فاتك أذان ${PRAYER_NAMES_AR[key]} — اضغط زر الصوت بالإشعار`);
                             }
                             fetchPrayerTimes();
@@ -741,7 +768,7 @@
         }
 
         const SW_FILE_CODE = `/* sw.js — ضعه بجانب صفحة التطبيق على استضافة https */
-const CACHE = 'prayer-shell-v4';
+const CACHE = 'prayer-shell-v6';
 self.addEventListener('install', (e) => {
     self.skipWaiting();
     e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./'])).catch(() => {}));
@@ -755,6 +782,7 @@ self.addEventListener('activate', (e) => {
 });
 self.addEventListener('fetch', (e) => {
     if (e.request.method !== 'GET') return;
+    if (!e.request.url.startsWith(self.location.origin)) return;
     e.respondWith(
         fetch(e.request).then((res) => {
             const copy = res.clone();
@@ -763,39 +791,45 @@ self.addEventListener('fetch', (e) => {
         }).catch(() => caches.match(e.request).then((m) => m || caches.match('./') || Response.error()))
     );
 });
-self.addEventListener('notificationclick', (e) => {
-    const action = e.action;
-    e.notification.close();
-    e.waitUntil((async () => {
-        const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-        if (action === 'stop-adhan') {
-            for (const c of list) { c.postMessage({ type: 'STOP_ADHAN' }); }
-            return;
-        }
-        if (action === 'play-adhan') {
-            for (const c of list) { c.postMessage({ type: 'PLAY_ADHAN' }); }
-            return;
-        }
-        for (const c of list) {
-            if ('focus' in c) { c.postMessage({ type: 'PLAY_ADHAN' }); return c.focus(); }
-        }
-        return self.clients.openWindow('./');
-    })());
-});
 self.addEventListener('push', (e) => {
     let data = {};
     try { data = e.data ? e.data.json() : {}; } catch (err) {}
-    e.waitUntil(self.registration.showNotification(data.title || 'أوقات الصلاة', {
+    const opts = {
         body: data.body || 'حان موعد الصلاة — اضغط «🔊 شغّل الأذان»',
-        dir: 'rtl', lang: 'ar',
-        vibrate: [200, 100, 200],
+        dir: 'rtl',
+        lang: 'ar',
+        vibrate: [300, 150, 300],
         requireInteraction: true,
         tag: 'prayer-notification',
+        renotify: true,
+        data: { prayerKey: data.prayerKey || '' },
         actions: [
             { action: 'play-adhan', title: '🔊 شغّل الأذان' },
             { action: 'stop-adhan', title: '⏹ إغلاق' }
         ]
-    }));
+    };
+    if (data.icon) opts.icon = data.icon;
+    e.waitUntil(self.registration.showNotification(data.title || 'أوقات الصلاة', opts));
+});
+self.addEventListener('notificationclick', (e) => {
+    const action = e.action;
+    const prayerKey = (e.notification.data && e.notification.data.prayerKey) ? e.notification.data.prayerKey : '';
+    e.notification.close();
+    e.waitUntil((async () => {
+        const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        if (action === 'stop-adhan') {
+            for (const c of list) c.postMessage({ type: 'STOP_ADHAN' });
+            return;
+        }
+        if (list.length > 0) {
+            const target = list[0];
+            if ('focus' in target) await target.focus();
+            target.postMessage({ type: 'PLAY_ADHAN', prayerKey });
+            return;
+        }
+        const suffix = prayerKey ? '?play=1&prayer=' + encodeURIComponent(prayerKey) : '?play=1';
+        return self.clients.openWindow('./' + suffix);
+    })());
 });
 `;
 
@@ -1147,7 +1181,7 @@ self.addEventListener('push', (e) => {
             const prayerName = PRAYER_NAMES_AR[prayerKey];
             const isMuted = !!settings.mutedPrayers[prayerKey];
             try { if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); } catch (e) {}
-            sendSystemNotification(`حان الآن موعد أذان ${prayerName}`, `حسب التوقيت المحلي لمدينة ${settings.cityAr} — اضغط «🔊 شغّل الأذان»`, true);
+            sendSystemNotification(`حان الآن موعد أذان ${prayerName}`, `حسب التوقيت المحلي لمدينة ${settings.cityAr} — اضغط «🔊 شغّل الأذان»`, true, false, prayerKey);
             if (settings.adhanEnabled && !isMuted) playAdhanAudio(prayerKey, `أذان ${prayerName}`);
             else showToast(`حان الآن موعد أذان ${prayerName}`);
         }
@@ -1155,7 +1189,7 @@ self.addEventListener('push', (e) => {
         function triggerPrePrayerNotification(prayerKey, mins) {
             const msg = `باقي ${mins} دقائق على أذان ${PRAYER_NAMES_AR[prayerKey]}`;
             showToast(msg);
-            sendSystemNotification('تنبيه اقتراب الصلاة', msg, false, true);
+            sendSystemNotification('تنبيه اقتراب الصلاة', msg, false, true, prayerKey);
         }
 
         function testAdhan(prayerKey) {
@@ -1296,7 +1330,7 @@ self.addEventListener('push', (e) => {
             updateAudioStatus();
         }
 
-        async function sendSystemNotification(title, body, withStopAction, silent = false) {
+        async function sendSystemNotification(title, body, withStopAction, silent = false, prayerKey = '') {
             if (!('Notification' in window)) { showToast(title); return; }
             if (Notification.permission !== 'granted') { showToast(title); return; }
 
@@ -1306,7 +1340,8 @@ self.addEventListener('push', (e) => {
                 requireInteraction: !!withStopAction,
                 vibrate: silent ? [80] : [300, 150, 300],
                 silent: !!silent,
-                icon: APP_ICON_URL, badge: APP_ICON_URL
+                icon: APP_ICON_URL, badge: APP_ICON_URL,
+                data: { prayerKey: prayerKey || '' }
             };
             if (withStopAction) {
                 opts.actions = [
@@ -1320,7 +1355,15 @@ self.addEventListener('push', (e) => {
             }
             try {
                 const n = new Notification(title, { body, dir: 'rtl', lang: 'ar', icon: APP_ICON_URL, tag: 'prayer-notification' });
-                n.onclick = () => { window.focus(); tryUnlockAudio(); n.close(); };
+                n.onclick = () => {
+                    window.focus();
+                    tryUnlockAudio();
+                    if (withStopAction) {
+                        const key = resolvePlayPrayerKey(prayerKey);
+                        playAdhanAudio(key, 'أذان ' + (PRAYER_NAMES_AR[key] || ''));
+                    }
+                    n.close();
+                };
             } catch (e) { showToast(title); }
         }
 
