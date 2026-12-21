@@ -581,24 +581,26 @@
             unlockEl.src = unlockWavUrl;
             unlockEl.loop = false;
             unlockEl.volume = 0;
-            unlockEl.play().then(() => { unlockEl.pause(); unlockEl.currentTime = 0; }).catch(() => {});
+            unlockEl.play().then(() => {
+                unlockEl.pause();
+                unlockEl.currentTime = 0;
+                unlockEl.removeAttribute('src');
+                unlockEl.load();
+            }).catch(() => {});
 
             const adhanEl = document.getElementById('adhanAudioPlayer');
             adhanEl.src = unlockWavUrl;
             adhanEl.volume = 0;
-            adhanEl.play().then(() => { adhanEl.pause(); adhanEl.currentTime = 0; adhanEl.volume = 1; }).catch(() => {});
+            adhanEl.play().then(() => {
+                adhanEl.pause();
+                adhanEl.currentTime = 0;
+                adhanEl.removeAttribute('src');
+                adhanEl.load();
+                adhanEl.volume = 1;
+            }).catch(() => {});
 
             audioUnlocked = true;
             updateAudioStatus();
-            if (!sharedAudioCtx) {
-                try {
-                    const AC = window.AudioContext || window.webkitAudioContext;
-                    if (AC) sharedAudioCtx = new AC();
-                } catch (e) {}
-            }
-            if (sharedAudioCtx && sharedAudioCtx.state === 'suspended') {
-                sharedAudioCtx.resume().catch(() => {});
-            }
         }
 
         document.addEventListener('click', tryUnlockAudio);
@@ -700,13 +702,19 @@
             tickSecond();
             if (lastFetchDay && lastFetchDay !== new Date().toDateString()) fetchPrayerTimes();
             updateAudioStatus();
-            if (sharedAudioCtx && sharedAudioCtx.state === 'suspended') {
-                sharedAudioCtx.resume().catch(() => {});
-            }
         }
 
         document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible') wakeUpCheck();
+            if (document.visibilityState === 'visible') {
+                wakeUpCheck();
+            } else {
+                const banner = document.getElementById('adhanBanner');
+                const isAdhanShowing = banner && !banner.classList.contains('hidden');
+                if (!isAdhanShowing && sharedAudioCtx) {
+                    try { sharedAudioCtx.close(); } catch (e) {}
+                    sharedAudioCtx = null;
+                }
+            }
         });
         window.addEventListener('focus', wakeUpCheck);
         window.addEventListener('pageshow', wakeUpCheck);
